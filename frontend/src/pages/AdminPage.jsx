@@ -52,6 +52,8 @@ export default function AdminPage({
   const [checkinsLoaded, setCheckinsLoaded] = useState(false);
   const [orderPlans, setOrderPlans] = useState([]);
   const [orderPlansLoaded, setOrderPlansLoaded] = useState(false);
+  const rosterRequest = useRef(0);
+  const [rosterLoadedId, setRosterLoadedId] = useState("");
   const [orderResponses, setOrderResponses] = useState([]);
   const [orderActiveId, setOrderActiveId] = useState("");
   const [isCreatingOrder, setIsCreatingOrder] = useState(false);
@@ -1032,6 +1034,11 @@ export default function AdminPage({
     handleEdit(selectedEventForList);
   }, [activeTab, selectedEventForList, isEventFormOpen, activeId, isCreatingEvent]);
 
+  const todayTaipei = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Taipei" }).format(new Date());
+  const upcomingPlans = orderPlans.filter(plan => normalizeDateInput_(plan.date) >= todayTaipei)
+    .sort((a, b) => normalizeDateInput_(a.date).localeCompare(normalizeDateInput_(b.date)));
+  const nearestId = normalizeOrderId_(upcomingPlans[0]?.id);
+
   useEffect(() => {
     if (activeTab !== "ordering" || isCreatingOrder) {
       return;
@@ -1047,9 +1054,9 @@ export default function AdminPage({
       (plan) => normalizeOrderId_(plan.id) === normalizeOrderId_(orderActiveId)
     );
     if (!orderActiveId || !hasSelected) {
-      setOrderActiveId(normalizeOrderId_(orderPlans[0].id));
+      setOrderActiveId(nearestId);
     }
-  }, [activeTab, orderActiveId, orderPlans, isCreatingOrder]);
+  }, [activeTab, orderActiveId, orderPlans, isCreatingOrder, nearestId]);
 
   useEffect(() => {
     if (activeTab !== "ordering" || isCreatingOrder) {
@@ -1086,7 +1093,7 @@ export default function AdminPage({
       revisionNo: Number(selected.revisionNo || 0) || 0,
     });
     loadOrderPublicLink(normalizedId, selected, { resetDraft: true });
-  }, [activeTab, orderActiveId, orderPlans, isCreatingOrder]);
+  }, [activeTab, orderActiveId, orderPlans, isCreatingOrder, nearestId]);
 
   useEffect(() => {
     uploadContextRef.current += 1;
@@ -1438,6 +1445,8 @@ export default function AdminPage({
   };
 
   const loadOrderResponses = async (orderId) => {
+    const request = ++rosterRequest.current;
+    setRosterLoadedId("");
     if (!orderId) {
       setOrderResponses([]);
       return;
@@ -1449,6 +1458,8 @@ export default function AdminPage({
       if (!result.ok) {
         throw new Error(result.error || "載入失敗");
       }
+      if (request !== rosterRequest.current) return;
+      setRosterLoadedId(normalizeOrderId_(orderId));
       setOrderResponses(result.data && result.data.responses ? result.data.responses : []);
     } catch (err) {
       const message = String((err && err.message) || "訂餐名單載入失敗。");
@@ -3593,6 +3604,7 @@ export default function AdminPage({
     return acc;
   }, {});
 
+  const mealOrders = orderResponses.filter(item => ["A", "B", "C", "VEG"].includes(String(item.choice).toUpperCase()));
   const proxyOrderResponses = orderResponses.filter(
     (item) => String(item.sourceType || "").trim() === "proxy_external"
   );
@@ -4278,6 +4290,22 @@ export default function AdminPage({
 
           {activeTab === "ordering" ? (
             <div className="mt-6 space-y-6">
+              <section className="card-muted space-y-3 p-5">
+                <label className="block font-semibold">供餐日
+                  <select className="ml-3 max-w-full rounded-lg border p-2" value={upcomingPlans.some(p => normalizeOrderId_(p.id) === orderActiveId) ? orderActiveId : ""}
+                    onChange={e => { setIsCreatingOrder(false); setOrderActiveId(e.target.value); }}>
+                    <option value="" disabled>{upcomingPlans.length ? "請選擇供餐日" : "目前沒有排定的供餐日"}</option>
+                    {upcomingPlans.map(p => <option key={p.id} value={normalizeOrderId_(p.id)}>{formatOrderDateLabel_(p.date)} {p.title}</option>)}
+                  </select>
+                </label>
+                {upcomingPlans.some(p => normalizeOrderId_(p.id) === orderActiveId) && (
+                  rosterLoadedId !== orderActiveId ? <p>名單尚未載入</p> : <>
+                    <p className="font-semibold">訂餐名單 · {mealOrders.length} 人</p>
+                    <ul className="flex flex-wrap gap-3">{mealOrders.map(item => <li key={item.id}>{getOrderAttendeeLabel_(item)}</li>)}</ul>
+                  </>
+                )}
+              </section>
+              <details className="space-y-4"><summary className="cursor-pointer font-semibold">歷史紀錄、日期管理與其他操作</summary>
               <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr]">
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
@@ -5170,6 +5198,7 @@ export default function AdminPage({
                   </div>
                 </div>
               </div>
+              </details>
             </div>
           ) : null}
 
